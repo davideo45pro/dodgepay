@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "dodgepay",
+  "version": "1.0.0",
+  "name": "DodgePay Animations",
+  "description": "Animations when someone pays you.",
+  "environment": "client",
+  "entrypoints": { "client": ["net.dodgepay.DodgePay"] },
+  "depends": { "fabricloader": "*", "minecraft": "1.21.11", "fabric-api": "*", "java": ">=21" }
+}
