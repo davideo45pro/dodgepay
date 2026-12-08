@@ -1,0 +1,45 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: 'microsoft'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.8.2'
+      - name: prepare project
+        run: |
+          mkdir -p src/main/java/net/dodgepay src/main/resources
+          cp DodgePay.java src/main/java/net/dodgepay/
+          cp fabric.mod.json src/main/resources/
+          cat > settings.gradle <<'END'
+          pluginManagement {
+            repositories {
+              maven { url = 'https://maven.fabricmc.net/' }
+              mavenCentral()
+              gradlePluginPortal()
+            }
+          }
+          rootProject.name = 'dodgepay'
+          END
+          cat > build.gradle <<'END'
+          plugins { id 'net.fabricmc.fabric-loom-remap' version '1.19-SNAPSHOT' }
+          version = '1.0.0'
+          dependencies {
+            minecraft 'com.mojang:minecraft:1.21.11'
+            mappings loom.officialMojangMappings()
+            modImplementation 'net.fabricmc:fabric-loader:0.20.1'
+            modImplementation 'net.fabricmc.fabric-api:fabric-api:0.141.7+1.21.11'
+          }
+          tasks.withType(JavaCompile).configureEach { options.release = 21 }
+          END
+      - run: gradle build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: DodgePay
+          path: build/libs/*.jar
