@@ -2,8 +2,8 @@
 package net.dodgepay;
 
 import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 
 import net.minecraft.client.Minecraft;
@@ -20,24 +20,26 @@ import java.util.Random;
 
 public class DodgePay implements ClientModInitializer {
 
-    private static final Random RANDOM = new Random();
+    private static final Minecraft client = Minecraft.getInstance();
+    private static final Random random = new Random();
 
+    // GG animation
     private static boolean ggActive = false;
     private static long ggStart = 0;
     private static final long GG_DURATION = 5000;
 
+    // Giveaway wheel
     private static boolean wheelActive = false;
     private static long wheelStart = 0;
     private static final long WHEEL_DURATION = 7000;
 
-    private static boolean winnerActive = false;
-    private static long winnerStart = 0;
-    private static final long WINNER_DURATION = 3000;
+    private static long wheelEndTime = 0;
+    private static final long WHEEL_HOLD_DURATION = 5000;
 
     private static List<String> wheelPlayers = new ArrayList<>();
-    private static String winner = "";
 
     private static int startIndex = 0;
+    private static int winnerIndex = 0;
     private static int totalSteps = 0;
 
     @Override
@@ -46,145 +48,88 @@ public class DodgePay implements ClientModInitializer {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
 
             dispatcher.register(
-                ClientCommandManager.literal("win").executes(context -> {
-
-                    ggStart = Util.getMillis();
-                    ggActive = true;
-
-                    Minecraft client = Minecraft.getInstance();
-
-                    if (client.player != null) {
-                        client.player.playSound(
-                            SoundEvents.UI_TOAST_CHALLENGE_COMPLETE,
-                            1.0F,
-                            1.0F
-                        );
-                    }
-
-                    context.getSource().sendFeedback(
-                        Component.literal("§aDodgeWin: GG!")
-                    );
-
-                    return 1;
-                })
+                    ClientCommandManager.literal("win")
+                            .executes(context -> {
+                                startGG();
+                                return 1;
+                            })
             );
 
             dispatcher.register(
-                ClientCommandManager.literal("random").executes(context -> {
-
-                    startGiveaway();
-
-                    if (wheelActive) {
-                        context.getSource().sendFeedback(
-                            Component.literal("§dDodgeWin: Giveaway started!")
-                        );
-                    } else {
-                        context.getSource().sendFeedback(
-                            Component.literal("§cNo other players found!")
-                        );
-                    }
-
-                    return 1;
-                })
+                    ClientCommandManager.literal("random")
+                            .executes(context -> {
+                                startGiveaway();
+                                return 1;
+                            })
             );
         });
 
         HudElementRegistry.addLast(
-            Identifier.fromNamespaceAndPath("dodgepay", "dodgewin"),
-            DodgePay::renderHud
+                Identifier.fromNamespaceAndPath("dodgepay", "dodgewin"),
+                (graphics, deltaTracker) -> renderHud(graphics)
+        );
+    }
+
+    private static void startGG() {
+        if (client.player == null) return;
+
+        ggActive = true;
+        ggStart = Util.getMillis();
+
+        client.player.playSound(
+                SoundEvents.UI_TOAST_CHALLENGE_COMPLETE,
+                1.0F,
+                1.0F
         );
     }
 
     private static void startGiveaway() {
 
-        Minecraft client = Minecraft.getInstance();
+        if (client.player == null || client.getConnection() == null) return;
 
-        if (client.getConnection() == null || client.player == null) {
-            wheelActive = false;
-            return;
-        }
-
-        List<String> names = new ArrayList<>();
+        wheelPlayers.clear();
 
         for (PlayerInfo entry : client.getConnection().getListedOnlinePlayers()) {
-
             String name = entry.getProfile().name();
 
-            if (!name.equalsIgnoreCase(client.player.getName().getString())) {
-                names.add(name);
+            if (!name.equals(client.player.getGameProfile().getName())) {
+                wheelPlayers.add(name);
             }
         }
 
-        if (names.isEmpty()) {
-            wheelActive = false;
+        if (wheelPlayers.isEmpty()) {
+            client.player.displayClientMessage(
+                    Component.literal("§cNu există alți jucători online!"),
+                    false
+            );
             return;
         }
 
-        wheelPlayers = List.copyOf(names);
-
-        int startIndexLocal = RANDOM.nextInt(wheelPlayers.size());
-        int winnerIndex = RANDOM.nextInt(wheelPlayers.size());
-
-        winner = wheelPlayers.get(winnerIndex);
-
-        startIndex = startIndexLocal;
+        startIndex = random.nextInt(wheelPlayers.size());
+        winnerIndex = random.nextInt(wheelPlayers.size());
 
         int difference = Math.floorMod(
-            winnerIndex - startIndex,
-            wheelPlayers.size()
+                winnerIndex - startIndex,
+                wheelPlayers.size()
         );
 
-        // 12 complete rotations and exact landing on winner.
         totalSteps = 12 * wheelPlayers.size() + difference;
 
         wheelStart = Util.getMillis();
-
+        wheelEndTime = 0;
         wheelActive = true;
-        winnerActive = false;
-
-        client.player.playSound(
-            SoundEvents.UI_TOAST_CHALLENGE_COMPLETE,
-            1.0F,
-            0.8F
-        );
     }
 
-    private static void renderHud(
-        GuiGraphics graphics,
-        net.minecraft.client.DeltaTracker deltaTracker
-    ) {
+    private static void renderHud(GuiGraphics graphics) {
+        renderGG(graphics);
+        renderWheel(graphics);
+    }
 
-        Minecraft client = Minecraft.getInstance();
+    private static void renderGG(GuiGraphics graphics) {
 
-        if (client.player == null) {
-            return;
-        }
+        if (!ggActive) return;
 
         long now = Util.getMillis();
-
-        if (ggActive) {
-            renderGG(graphics, client, now);
-        }
-
-        if (wheelActive) {
-            renderWheel(graphics, client, now);
-        }
-
-        if (winnerActive) {
-            renderWinner(graphics, client, now);
-        }
-    }
-
-    // =========================================
-    // GG ANIMATION
-    // =========================================
-
-    private static void renderGG(
-        GuiGraphics graphics,
-        Minecraft client,
-        long now
-    ) {
-
         long elapsed = now - ggStart;
 
         if (elapsed >= GG_DURATION) {
@@ -194,254 +139,158 @@ public class DodgePay implements ClientModInitializer {
 
         float progress = elapsed / (float) GG_DURATION;
 
-        float scale;
+        float alpha;
 
         if (progress < 0.2F) {
-            scale = progress / 0.2F;
-        } else if (progress > 0.8F) {
-            scale = (1.0F - progress) / 0.2F;
+            alpha = progress / 0.2F;
+        } else if (progress > 0.75F) {
+            alpha = (1.0F - progress) / 0.25F;
         } else {
-            scale = 1.0F;
+            alpha = 1.0F;
         }
 
-        int centerX = client.getWindow().getGuiScaledWidth() / 2;
-        int centerY = client.getWindow().getGuiScaledHeight() / 2;
+        alpha = Math.max(0.0F, Math.min(1.0F, alpha));
 
-        float textScale = 5.0F * scale;
+        int alphaValue = (int) (alpha * 255);
+        int color = (alphaValue << 24) | 0xFFFFFF;
 
-        int alpha = (int) (Math.max(0, Math.min(1, scale)) * 255);
-        int color = (alpha << 24) | 0x00FFFFFF;
+        int centerX = graphics.guiWidth() / 2;
+        int centerY = graphics.guiHeight() / 2;
 
         graphics.pose().pushMatrix();
-
-        graphics.pose().translate(
-            (float) centerX,
-            (float) centerY
-        );
-
-        graphics.pose().scale(textScale, textScale);
+        graphics.pose().translate((float) centerX, (float) centerY);
+        graphics.pose().scale(5.0F, 5.0F);
 
         graphics.drawCenteredString(
-            client.font,
-            Component.literal("GG"),
-            0,
-            -client.font.lineHeight / 2,
-            color
+                client.font,
+                "GG",
+                0,
+                -client.font.lineHeight / 2,
+                color
         );
 
         graphics.pose().popMatrix();
     }
 
-    // =========================================
-    // GIVEAWAY WHEEL
-    // =========================================
+    private static void renderWheel(GuiGraphics graphics) {
 
-    private static void renderWheel(
-        GuiGraphics graphics,
-        Minecraft client,
-        long now
-    ) {
+        if (!wheelActive || wheelPlayers.isEmpty()) return;
 
+        long now = Util.getMillis();
         long elapsed = now - wheelStart;
 
-        int centerX = client.getWindow().getGuiScaledWidth() / 2;
-        int centerY = client.getWindow().getGuiScaledHeight() / 2;
+        boolean spinning = elapsed < WHEEL_DURATION;
 
-        if (elapsed >= WHEEL_DURATION) {
-
-            wheelActive = false;
-            winnerActive = true;
-            winnerStart = now;
+        if (!spinning && wheelEndTime == 0) {
+            wheelEndTime = now;
 
             if (client.player != null) {
                 client.player.playSound(
-                    SoundEvents.UI_TOAST_CHALLENGE_COMPLETE,
-                    1.0F,
-                    1.2F
+                        SoundEvents.UI_TOAST_CHALLENGE_COMPLETE,
+                        1.0F,
+                        1.2F
                 );
             }
+        }
 
+        if (!spinning && now - wheelEndTime >= WHEEL_HOLD_DURATION) {
+            wheelActive = false;
+            wheelEndTime = 0;
             return;
         }
 
-        float progress = elapsed / (float) WHEEL_DURATION;
+        float progress = Math.min(
+                1.0F,
+                elapsed / (float) WHEEL_DURATION
+        );
 
         double eased = 1.0 - Math.pow(1.0 - progress, 4);
 
-        int currentStep = (int) Math.floor(eased * totalSteps);
+        int currentStep;
 
-        // At the end, force the exact winning index.
-        if (progress >= 0.999F) {
+        if (spinning) {
+            currentStep = (int) Math.floor(eased * totalSteps);
+        } else {
             currentStep = totalSteps;
         }
 
         int currentIndex = Math.floorMod(
-            startIndex + currentStep,
-            wheelPlayers.size()
-        );
-
-        int boxWidth = 340;
-        int boxHeight = 230;
-
-        int left = centerX - boxWidth / 2;
-        int top = centerY - boxHeight / 2;
-
-        graphics.fill(
-            left,
-            top,
-            left + boxWidth,
-            top + boxHeight,
-            0xEE101020
-        );
-
-        graphics.fill(
-            left,
-            top,
-            left + boxWidth,
-            top + 4,
-            0xFFFF00FF
-        );
-
-        graphics.drawCenteredString(
-            client.font,
-            Component.literal("GIVEAWAY"),
-            centerX,
-            top + 15,
-            0xFFFF55FF
-        );
-
-        graphics.drawCenteredString(
-            client.font,
-            Component.literal("WHO WILL WIN?"),
-            centerX,
-            top + 35,
-            0xFFFFFFFF
-        );
-
-        for (int row = -2; row <= 2; row++) {
-
-            int index = Math.floorMod(
-                currentIndex + row,
+                startIndex + currentStep,
                 wheelPlayers.size()
-            );
-
-            String name = wheelPlayers.get(index);
-
-            int y = centerY + row * 27 - 10;
-
-            if (row == 0) {
-
-                graphics.fill(
-                    left + 15,
-                    y - 5,
-                    left + boxWidth - 15,
-                    y + 18,
-                    0xFF8A00FF
-                );
-
-                graphics.drawCenteredString(
-                    client.font,
-                    Component.literal("▶ " + name + " ◀"),
-                    centerX,
-                    y,
-                    0xFFFFFFFF
-                );
-
-            } else {
-
-                graphics.drawCenteredString(
-                    client.font,
-                    Component.literal(name),
-                    centerX,
-                    y,
-                    0xFFAAAAAA
-                );
-            }
-        }
-
-        graphics.drawCenteredString(
-            client.font,
-            Component.literal("GOOD LUCK!"),
-            centerX,
-            top + boxHeight - 22,
-            0xFFFFD700
         );
-    }
 
-    // =========================================
-    // WINNER SCREEN - 3 SECONDS
-    // =========================================
+        String selectedName = wheelPlayers.get(currentIndex);
 
-    private static void renderWinner(
-        GuiGraphics graphics,
-        Minecraft client,
-        long now
-    ) {
+        int screenWidth = graphics.guiWidth();
+        int screenHeight = graphics.guiHeight();
 
-        long elapsed = now - winnerStart;
+        int panelWidth = 340;
+        int panelHeight = 125;
 
-        if (elapsed >= WINNER_DURATION) {
-            winnerActive = false;
-            return;
-        }
+        int x = (screenWidth - panelWidth) / 2;
+        int y = screenHeight / 2 - 65;
 
-        float progress = elapsed / (float) WINNER_DURATION;
-
-        float scale;
-
-        if (progress < 0.2F) {
-            scale = progress / 0.2F;
-        } else {
-            scale = 1.0F;
-        }
-
-        int centerX = client.getWindow().getGuiScaledWidth() / 2;
-        int centerY = client.getWindow().getGuiScaledHeight() / 2;
-
+        // Panel background
         graphics.fill(
-            centerX - 175,
-            centerY - 55,
-            centerX + 175,
-            centerY + 55,
-            0xEE101020
+                x,
+                y,
+                x + panelWidth,
+                y + panelHeight,
+                0xDD101018
         );
 
-        graphics.fill(
-            centerX - 175,
-            centerY - 55,
-            centerX + 175,
-            centerY - 51,
-            0xFFFFD700
-        );
+        // Border
+        graphics.fill(x, y, x + panelWidth, y + 2, 0xFFFFD700);
+        graphics.fill(x, y + panelHeight - 2, x + panelWidth, y + panelHeight, 0xFFFFD700);
+        graphics.fill(x, y, x + 2, y + panelHeight, 0xFFFFD700);
+        graphics.fill(x + panelWidth - 2, y, x + panelWidth, y + panelHeight, 0xFFFFD700);
 
+        // Title
         graphics.drawCenteredString(
-            client.font,
-            Component.literal("GIVEAWAY WINNER"),
-            centerX,
-            centerY - 35,
-            0xFFFFD700
+                client.font,
+                "GIVEAWAY",
+                screenWidth / 2,
+                y + 13,
+                0xFFFFD700
         );
+
+        // Selected player
+        int nameColor = spinning ? 0xFFFFFFFF : 0xFF55FF55;
 
         graphics.pose().pushMatrix();
+        graphics.pose().translate((float) (screenWidth / 2), (float) (y + 60));
 
-        graphics.pose().translate(
-            (float) centerX,
-            (float) (centerY + 5)
-        );
-
-        graphics.pose().scale(
-            scale * 1.5F,
-            scale * 1.5F
-        );
+        float scale = 2.0F;
+        graphics.pose().scale(scale, scale);
 
         graphics.drawCenteredString(
-            client.font,
-            Component.literal(winner),
-            0,
-            -client.font.lineHeight / 2,
-            0xFFFFFFFF
+                client.font,
+                selectedName,
+                0,
+                0,
+                nameColor
         );
 
         graphics.pose().popMatrix();
+
+        // Status
+        String status = spinning ? "ROLLING..." : "ROLL COMPLETE";
+
+        graphics.drawCenteredString(
+                client.font,
+                status,
+                screenWidth / 2,
+                y + 96,
+                spinning ? 0xFFAAAAAA : 0xFF55FF55
+        );
+
+        // Small indicator
+        graphics.drawCenteredString(
+                client.font,
+                "◆",
+                screenWidth / 2,
+                y + 42,
+                0xFFFFD700
+        );
     }
 }
