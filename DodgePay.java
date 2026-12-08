@@ -20,18 +20,18 @@ import java.util.Random;
 
 public class DodgePay implements ClientModInitializer {
 
-    private static long ggStart = 0;
-    private static boolean ggActive = false;
+    private static long ggStart;
+    private static boolean ggActive;
 
-    private static long wheelStart = 0;
-    private static boolean wheelActive = false;
+    private static long wheelStart;
+    private static boolean wheelActive;
 
     private static List<String> wheelPlayers = new ArrayList<>();
     private static String winner = "";
 
-    private static int startIndex = 0;
-    private static int winnerIndex = 0;
-    private static int totalSteps = 0;
+    private static int startIndex;
+    private static int winnerIndex;
+    private static int totalSteps;
 
     private static final long GG_DURATION = 5000;
     private static final long WHEEL_DURATION = 7000;
@@ -41,7 +41,6 @@ public class DodgePay implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
 
-        // COMMANDS
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
 
             // /win
@@ -77,21 +76,19 @@ public class DodgePay implements ClientModInitializer {
 
                     if (wheelActive) {
                         context.getSource().sendFeedback(
-                            Component.literal("§d§lDODGEWIN §7- Giveaway wheel started!")
+                            Component.literal("§d§lDODGEWIN §7- Giveaway started!")
                         );
                     } else {
                         context.getSource().sendFeedback(
-                            Component.literal("§cNu există alți jucători în lista Tab!")
+                            Component.literal("§cNo other players found in Tab!")
                         );
                     }
 
                     return 1;
                 })
             );
-
         });
 
-        // HUD ANIMATION
         HudElementRegistry.addLast(
             Identifier.fromNamespaceAndPath("dodgepay", "dodgewin"),
             DodgePay::renderHud
@@ -111,7 +108,8 @@ public class DodgePay implements ClientModInitializer {
 
         for (PlayerInfo entry : client.getConnection().getListedOnlinePlayers()) {
 
-            String name = entry.getProfile().getName();
+            // Minecraft 1.21.11: GameProfile uses name()
+            String name = entry.getProfile().name();
 
             if (!name.equalsIgnoreCase(client.player.getName().getString())) {
                 names.add(name);
@@ -145,8 +143,10 @@ public class DodgePay implements ClientModInitializer {
         );
     }
 
-    private static void renderHud(GuiGraphics graphics,
-                                  net.minecraft.client.DeltaTracker deltaTracker) {
+    private static void renderHud(
+            GuiGraphics graphics,
+            net.minecraft.client.DeltaTracker deltaTracker
+    ) {
 
         Minecraft client = Minecraft.getInstance();
 
@@ -164,10 +164,6 @@ public class DodgePay implements ClientModInitializer {
             renderWheel(graphics, client, now);
         }
     }
-
-    // ------------------------------------------------
-    // HUGE GG ANIMATION
-    // ------------------------------------------------
 
     private static void renderGG(
             GuiGraphics graphics,
@@ -210,7 +206,6 @@ public class DodgePay implements ClientModInitializer {
             0x99000000
         );
 
-        // Glow effect
         for (int i = 5; i >= 1; i--) {
             graphics.drawCenteredString(
                 client.font,
@@ -229,7 +224,6 @@ public class DodgePay implements ClientModInitializer {
             );
         }
 
-        // Main text
         graphics.drawCenteredString(
             client.font,
             Component.literal("GG"),
@@ -246,7 +240,6 @@ public class DodgePay implements ClientModInitializer {
             0xFFFFD700
         );
 
-        // Decorative particles
         for (int i = 0; i < 18; i++) {
 
             double angle = i * 0.35 + progress * 8;
@@ -255,19 +248,9 @@ public class DodgePay implements ClientModInitializer {
             int x = centerX + (int) (Math.cos(angle) * radius);
             int y = centerY + (int) (Math.sin(angle) * radius);
 
-            graphics.fill(
-                x,
-                y,
-                x + 4,
-                y + 4,
-                0xFFFFFF00
-            );
+            graphics.fill(x, y, x + 4, y + 4, 0xFFFFFF00);
         }
     }
-
-    // ------------------------------------------------
-    // GIVEAWAY WHEEL
-    // ------------------------------------------------
 
     private static void renderWheel(
             GuiGraphics graphics,
@@ -277,14 +260,26 @@ public class DodgePay implements ClientModInitializer {
 
         long elapsed = now - wheelStart;
 
+        int centerX = client.getWindow().getGuiScaledWidth() / 2;
+        int centerY = client.getWindow().getGuiScaledHeight() / 2;
+
         if (elapsed >= WHEEL_DURATION) {
+
             wheelActive = false;
+
+            graphics.fill(
+                centerX - 160,
+                centerY - 35,
+                centerX + 160,
+                centerY + 35,
+                0xEE101020
+            );
 
             graphics.drawCenteredString(
                 client.font,
                 Component.literal("WINNER: " + winner),
-                client.getWindow().getGuiScaledWidth() / 2,
-                client.getWindow().getGuiScaledHeight() / 2 + 120,
+                centerX,
+                centerY - 4,
                 0xFFFFD700
             );
 
@@ -293,7 +288,6 @@ public class DodgePay implements ClientModInitializer {
 
         float progress = elapsed / (float) WHEEL_DURATION;
 
-        // Ease-out: wheel gradually slows down.
         double eased = 1.0 - Math.pow(1.0 - progress, 3);
 
         int currentStep = (int) (eased * totalSteps);
@@ -301,16 +295,12 @@ public class DodgePay implements ClientModInitializer {
         int currentIndex = (startIndex + currentStep)
                 % wheelPlayers.size();
 
-        int centerX = client.getWindow().getGuiScaledWidth() / 2;
-        int centerY = client.getWindow().getGuiScaledHeight() / 2;
-
         int boxWidth = 300;
         int boxHeight = 220;
 
         int left = centerX - boxWidth / 2;
         int top = centerY - boxHeight / 2;
 
-        // Main panel
         graphics.fill(
             left,
             top,
@@ -343,7 +333,6 @@ public class DodgePay implements ClientModInitializer {
             0xFFFFFFFF
         );
 
-        // Five visible names
         for (int row = -2; row <= 2; row++) {
 
             int index = Math.floorMod(
@@ -393,7 +382,6 @@ public class DodgePay implements ClientModInitializer {
             0xFFFFD700
         );
 
-        // Final winner announcement
         if (progress > 0.88F) {
 
             graphics.fill(
