@@ -1,10 +1,23 @@
+
 {
   "schemaVersion": 1,
   "id": "dodgepay",
-  "version": "1.0.0",
-  "name": "DodgePay Animations",
-  "description": "Animations when someone pays you.",
+  "version": "2.0.0",
+  "name": "DodgeWin",
+  "description": "DodgeWin - GG animations and giveaway wheel.",
+  "authors": [
+    "davideo_45"
+  ],
   "environment": "client",
-  "entrypoints": { "client": ["net.dodgepay.DodgePay"] },
-  "depends": { "fabricloader": "*", "minecraft": "1.21.11", "fabric-api": "*", "java": ">=21" }
+  "entrypoints": {
+    "client": [
+      "net.dodgepay.DodgePay"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.0",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
 }
