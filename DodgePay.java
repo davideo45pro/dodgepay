@@ -35,11 +35,9 @@ public class DodgePay implements ClientModInitializer {
     private static final long WINNER_DURATION = 3000;
 
     private static List<String> wheelPlayers = new ArrayList<>();
-
     private static String winner = "";
 
     private static int startIndex = 0;
-    private static int winnerIndex = 0;
     private static int totalSteps = 0;
 
     @Override
@@ -47,7 +45,6 @@ public class DodgePay implements ClientModInitializer {
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
 
-            // /win
             dispatcher.register(
                 ClientCommandManager.literal("win").executes(context -> {
 
@@ -72,7 +69,6 @@ public class DodgePay implements ClientModInitializer {
                 })
             );
 
-            // /random
             dispatcher.register(
                 ClientCommandManager.literal("random").executes(context -> {
 
@@ -126,21 +122,20 @@ public class DodgePay implements ClientModInitializer {
 
         wheelPlayers = List.copyOf(names);
 
-        startIndex = RANDOM.nextInt(wheelPlayers.size());
-        winnerIndex = RANDOM.nextInt(wheelPlayers.size());
+        int startIndexLocal = RANDOM.nextInt(wheelPlayers.size());
+        int winnerIndex = RANDOM.nextInt(wheelPlayers.size());
 
         winner = wheelPlayers.get(winnerIndex);
+
+        startIndex = startIndexLocal;
 
         int difference = Math.floorMod(
             winnerIndex - startIndex,
             wheelPlayers.size()
         );
 
-        // Full rotations + exact distance to winner.
-        // This guarantees that the final highlighted player is the winner.
-        int fullRotations = 12;
-
-        totalSteps = fullRotations * wheelPlayers.size() + difference;
+        // 12 complete rotations and exact landing on winner.
+        totalSteps = 12 * wheelPlayers.size() + difference;
 
         wheelStart = Util.getMillis();
 
@@ -180,9 +175,9 @@ public class DodgePay implements ClientModInitializer {
         }
     }
 
-    // -----------------------------------------
-    // BIG TRANSPARENT GG
-    // -----------------------------------------
+    // =========================================
+    // GG ANIMATION
+    // =========================================
 
     private static void renderGG(
         GuiGraphics graphics,
@@ -212,32 +207,34 @@ public class DodgePay implements ClientModInitializer {
         int centerX = client.getWindow().getGuiScaledWidth() / 2;
         int centerY = client.getWindow().getGuiScaledHeight() / 2;
 
-        // Large text without background.
         float textScale = 5.0F * scale;
 
-        graphics.pose().pushPose();
-
-        graphics.pose().translate(centerX, centerY, 0);
-        graphics.pose().scale(textScale, textScale, 1.0F);
-
         int alpha = (int) (Math.max(0, Math.min(1, scale)) * 255);
+        int color = (alpha << 24) | 0x00FFFFFF;
 
-        int white = (alpha << 24) | 0x00FFFFFF;
+        graphics.pose().pushMatrix();
+
+        graphics.pose().translate(
+            (float) centerX,
+            (float) centerY
+        );
+
+        graphics.pose().scale(textScale, textScale);
 
         graphics.drawCenteredString(
             client.font,
             Component.literal("GG"),
             0,
             -client.font.lineHeight / 2,
-            white
+            color
         );
 
-        graphics.pose().popPose();
+        graphics.pose().popMatrix();
     }
 
-    // -----------------------------------------
+    // =========================================
     // GIVEAWAY WHEEL
-    // -----------------------------------------
+    // =========================================
 
     private static void renderWheel(
         GuiGraphics graphics,
@@ -246,6 +243,9 @@ public class DodgePay implements ClientModInitializer {
     ) {
 
         long elapsed = now - wheelStart;
+
+        int centerX = client.getWindow().getGuiScaledWidth() / 2;
+        int centerY = client.getWindow().getGuiScaledHeight() / 2;
 
         if (elapsed >= WHEEL_DURATION) {
 
@@ -266,18 +266,19 @@ public class DodgePay implements ClientModInitializer {
 
         float progress = elapsed / (float) WHEEL_DURATION;
 
-        // Smooth slowing animation.
         double eased = 1.0 - Math.pow(1.0 - progress, 4);
 
-        int currentStep = (int) (eased * totalSteps);
+        int currentStep = (int) Math.floor(eased * totalSteps);
+
+        // At the end, force the exact winning index.
+        if (progress >= 0.999F) {
+            currentStep = totalSteps;
+        }
 
         int currentIndex = Math.floorMod(
             startIndex + currentStep,
             wheelPlayers.size()
         );
-
-        int centerX = client.getWindow().getGuiScaledWidth() / 2;
-        int centerY = client.getWindow().getGuiScaledHeight() / 2;
 
         int boxWidth = 340;
         int boxHeight = 230;
@@ -367,9 +368,9 @@ public class DodgePay implements ClientModInitializer {
         );
     }
 
-    // -----------------------------------------
+    // =========================================
     // WINNER SCREEN - 3 SECONDS
-    // -----------------------------------------
+    // =========================================
 
     private static void renderWinner(
         GuiGraphics graphics,
@@ -421,10 +422,17 @@ public class DodgePay implements ClientModInitializer {
             0xFFFFD700
         );
 
-        graphics.pose().pushPose();
+        graphics.pose().pushMatrix();
 
-        graphics.pose().translate(centerX, centerY + 5, 0);
-        graphics.pose().scale(scale * 1.5F, scale * 1.5F, 1.0F);
+        graphics.pose().translate(
+            (float) centerX,
+            (float) (centerY + 5)
+        );
+
+        graphics.pose().scale(
+            scale * 1.5F,
+            scale * 1.5F
+        );
 
         graphics.drawCenteredString(
             client.font,
@@ -434,6 +442,6 @@ public class DodgePay implements ClientModInitializer {
             0xFFFFFFFF
         );
 
-        graphics.pose().popPose();
+        graphics.pose().popMatrix();
     }
 }
