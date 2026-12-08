@@ -20,23 +20,27 @@ import java.util.Random;
 
 public class DodgePay implements ClientModInitializer {
 
-    private static long ggStart;
-    private static boolean ggActive;
+    private static final Random RANDOM = new Random();
 
-    private static long wheelStart;
-    private static boolean wheelActive;
-
-    private static List<String> wheelPlayers = new ArrayList<>();
-    private static String winner = "";
-
-    private static int startIndex;
-    private static int winnerIndex;
-    private static int totalSteps;
-
+    private static boolean ggActive = false;
+    private static long ggStart = 0;
     private static final long GG_DURATION = 5000;
+
+    private static boolean wheelActive = false;
+    private static long wheelStart = 0;
     private static final long WHEEL_DURATION = 7000;
 
-    private static final Random RANDOM = new Random();
+    private static boolean winnerActive = false;
+    private static long winnerStart = 0;
+    private static final long WINNER_DURATION = 3000;
+
+    private static List<String> wheelPlayers = new ArrayList<>();
+
+    private static String winner = "";
+
+    private static int startIndex = 0;
+    private static int winnerIndex = 0;
+    private static int totalSteps = 0;
 
     @Override
     public void onInitializeClient() {
@@ -61,7 +65,7 @@ public class DodgePay implements ClientModInitializer {
                     }
 
                     context.getSource().sendFeedback(
-                        Component.literal("§a§lDODGEWIN §7- GG animation!")
+                        Component.literal("§aDodgeWin: GG!")
                     );
 
                     return 1;
@@ -76,11 +80,11 @@ public class DodgePay implements ClientModInitializer {
 
                     if (wheelActive) {
                         context.getSource().sendFeedback(
-                            Component.literal("§d§lDODGEWIN §7- Giveaway started!")
+                            Component.literal("§dDodgeWin: Giveaway started!")
                         );
                     } else {
                         context.getSource().sendFeedback(
-                            Component.literal("§cNo other players found in Tab!")
+                            Component.literal("§cNo other players found!")
                         );
                     }
 
@@ -108,7 +112,6 @@ public class DodgePay implements ClientModInitializer {
 
         for (PlayerInfo entry : client.getConnection().getListedOnlinePlayers()) {
 
-            // Minecraft 1.21.11: GameProfile uses name()
             String name = entry.getProfile().name();
 
             if (!name.equalsIgnoreCase(client.player.getName().getString())) {
@@ -128,13 +131,21 @@ public class DodgePay implements ClientModInitializer {
 
         winner = wheelPlayers.get(winnerIndex);
 
-        int difference = (winnerIndex - startIndex + wheelPlayers.size())
-                % wheelPlayers.size();
+        int difference = Math.floorMod(
+            winnerIndex - startIndex,
+            wheelPlayers.size()
+        );
 
-        totalSteps = 55 + difference;
+        // Full rotations + exact distance to winner.
+        // This guarantees that the final highlighted player is the winner.
+        int fullRotations = 12;
+
+        totalSteps = fullRotations * wheelPlayers.size() + difference;
 
         wheelStart = Util.getMillis();
+
         wheelActive = true;
+        winnerActive = false;
 
         client.player.playSound(
             SoundEvents.UI_TOAST_CHALLENGE_COMPLETE,
@@ -144,8 +155,8 @@ public class DodgePay implements ClientModInitializer {
     }
 
     private static void renderHud(
-            GuiGraphics graphics,
-            net.minecraft.client.DeltaTracker deltaTracker
+        GuiGraphics graphics,
+        net.minecraft.client.DeltaTracker deltaTracker
     ) {
 
         Minecraft client = Minecraft.getInstance();
@@ -163,17 +174,25 @@ public class DodgePay implements ClientModInitializer {
         if (wheelActive) {
             renderWheel(graphics, client, now);
         }
+
+        if (winnerActive) {
+            renderWinner(graphics, client, now);
+        }
     }
 
+    // -----------------------------------------
+    // BIG TRANSPARENT GG
+    // -----------------------------------------
+
     private static void renderGG(
-            GuiGraphics graphics,
-            Minecraft client,
-            long now
+        GuiGraphics graphics,
+        Minecraft client,
+        long now
     ) {
 
         long elapsed = now - ggStart;
 
-        if (elapsed > GG_DURATION) {
+        if (elapsed >= GG_DURATION) {
             ggActive = false;
             return;
         }
@@ -193,110 +212,75 @@ public class DodgePay implements ClientModInitializer {
         int centerX = client.getWindow().getGuiScaledWidth() / 2;
         int centerY = client.getWindow().getGuiScaledHeight() / 2;
 
+        // Large text without background.
+        float textScale = 5.0F * scale;
+
+        graphics.pose().pushPose();
+
+        graphics.pose().translate(centerX, centerY, 0);
+        graphics.pose().scale(textScale, textScale, 1.0F);
+
         int alpha = (int) (Math.max(0, Math.min(1, scale)) * 255);
 
-        int color = (alpha << 24) | 0x00FFFFFF;
-        int glow = (alpha << 24) | 0x0000FFFF;
-
-        graphics.fill(
-            centerX - 150,
-            centerY - 65,
-            centerX + 150,
-            centerY + 65,
-            0x99000000
-        );
-
-        for (int i = 5; i >= 1; i--) {
-            graphics.drawCenteredString(
-                client.font,
-                Component.literal("GG"),
-                centerX,
-                centerY - 35 - i,
-                glow
-            );
-
-            graphics.drawCenteredString(
-                client.font,
-                Component.literal("GG"),
-                centerX,
-                centerY - 35 + i,
-                glow
-            );
-        }
+        int white = (alpha << 24) | 0x00FFFFFF;
 
         graphics.drawCenteredString(
             client.font,
             Component.literal("GG"),
-            centerX,
-            centerY - 35,
-            color
+            0,
+            -client.font.lineHeight / 2,
+            white
         );
 
-        graphics.drawCenteredString(
-            client.font,
-            Component.literal("GOOD GAME!"),
-            centerX,
-            centerY + 20,
-            0xFFFFD700
-        );
-
-        for (int i = 0; i < 18; i++) {
-
-            double angle = i * 0.35 + progress * 8;
-            double radius = 75 + Math.sin(progress * 12 + i) * 20;
-
-            int x = centerX + (int) (Math.cos(angle) * radius);
-            int y = centerY + (int) (Math.sin(angle) * radius);
-
-            graphics.fill(x, y, x + 4, y + 4, 0xFFFFFF00);
-        }
+        graphics.pose().popPose();
     }
 
+    // -----------------------------------------
+    // GIVEAWAY WHEEL
+    // -----------------------------------------
+
     private static void renderWheel(
-            GuiGraphics graphics,
-            Minecraft client,
-            long now
+        GuiGraphics graphics,
+        Minecraft client,
+        long now
     ) {
 
         long elapsed = now - wheelStart;
 
-        int centerX = client.getWindow().getGuiScaledWidth() / 2;
-        int centerY = client.getWindow().getGuiScaledHeight() / 2;
-
         if (elapsed >= WHEEL_DURATION) {
 
             wheelActive = false;
+            winnerActive = true;
+            winnerStart = now;
 
-            graphics.fill(
-                centerX - 160,
-                centerY - 35,
-                centerX + 160,
-                centerY + 35,
-                0xEE101020
-            );
-
-            graphics.drawCenteredString(
-                client.font,
-                Component.literal("WINNER: " + winner),
-                centerX,
-                centerY - 4,
-                0xFFFFD700
-            );
+            if (client.player != null) {
+                client.player.playSound(
+                    SoundEvents.UI_TOAST_CHALLENGE_COMPLETE,
+                    1.0F,
+                    1.2F
+                );
+            }
 
             return;
         }
 
         float progress = elapsed / (float) WHEEL_DURATION;
 
-        double eased = 1.0 - Math.pow(1.0 - progress, 3);
+        // Smooth slowing animation.
+        double eased = 1.0 - Math.pow(1.0 - progress, 4);
 
         int currentStep = (int) (eased * totalSteps);
 
-        int currentIndex = (startIndex + currentStep)
-                % wheelPlayers.size();
+        int currentIndex = Math.floorMod(
+            startIndex + currentStep,
+            wheelPlayers.size()
+        );
 
-        int boxWidth = 300;
-        int boxHeight = 220;
+        int centerX = client.getWindow().getGuiScaledWidth() / 2;
+        int centerY = client.getWindow().getGuiScaledHeight() / 2;
+
+        int boxWidth = 340;
+        int boxHeight = 230;
 
         int left = centerX - boxWidth / 2;
         int top = centerY - boxHeight / 2;
@@ -313,7 +297,7 @@ public class DodgePay implements ClientModInitializer {
             left,
             top,
             left + boxWidth,
-            top + 3,
+            top + 4,
             0xFFFF00FF
         );
 
@@ -321,7 +305,7 @@ public class DodgePay implements ClientModInitializer {
             client.font,
             Component.literal("GIVEAWAY"),
             centerX,
-            top + 14,
+            top + 15,
             0xFFFF55FF
         );
 
@@ -329,7 +313,7 @@ public class DodgePay implements ClientModInitializer {
             client.font,
             Component.literal("WHO WILL WIN?"),
             centerX,
-            top + 32,
+            top + 35,
             0xFFFFFFFF
         );
 
@@ -342,13 +326,13 @@ public class DodgePay implements ClientModInitializer {
 
             String name = wheelPlayers.get(index);
 
-            int y = centerY + row * 25 - 10;
+            int y = centerY + row * 27 - 10;
 
             if (row == 0) {
 
                 graphics.fill(
                     left + 15,
-                    y - 4,
+                    y - 5,
                     left + boxWidth - 15,
                     y + 18,
                     0xFF8A00FF
@@ -381,24 +365,75 @@ public class DodgePay implements ClientModInitializer {
             top + boxHeight - 22,
             0xFFFFD700
         );
+    }
 
-        if (progress > 0.88F) {
+    // -----------------------------------------
+    // WINNER SCREEN - 3 SECONDS
+    // -----------------------------------------
 
-            graphics.fill(
-                centerX - 125,
-                top + boxHeight + 12,
-                centerX + 125,
-                top + boxHeight + 48,
-                0xEE101020
-            );
+    private static void renderWinner(
+        GuiGraphics graphics,
+        Minecraft client,
+        long now
+    ) {
 
-            graphics.drawCenteredString(
-                client.font,
-                Component.literal("WINNER: " + winner),
-                centerX,
-                top + boxHeight + 24,
-                0xFFFFD700
-            );
+        long elapsed = now - winnerStart;
+
+        if (elapsed >= WINNER_DURATION) {
+            winnerActive = false;
+            return;
         }
+
+        float progress = elapsed / (float) WINNER_DURATION;
+
+        float scale;
+
+        if (progress < 0.2F) {
+            scale = progress / 0.2F;
+        } else {
+            scale = 1.0F;
+        }
+
+        int centerX = client.getWindow().getGuiScaledWidth() / 2;
+        int centerY = client.getWindow().getGuiScaledHeight() / 2;
+
+        graphics.fill(
+            centerX - 175,
+            centerY - 55,
+            centerX + 175,
+            centerY + 55,
+            0xEE101020
+        );
+
+        graphics.fill(
+            centerX - 175,
+            centerY - 55,
+            centerX + 175,
+            centerY - 51,
+            0xFFFFD700
+        );
+
+        graphics.drawCenteredString(
+            client.font,
+            Component.literal("GIVEAWAY WINNER"),
+            centerX,
+            centerY - 35,
+            0xFFFFD700
+        );
+
+        graphics.pose().pushPose();
+
+        graphics.pose().translate(centerX, centerY + 5, 0);
+        graphics.pose().scale(scale * 1.5F, scale * 1.5F, 1.0F);
+
+        graphics.drawCenteredString(
+            client.font,
+            Component.literal(winner),
+            0,
+            -client.font.lineHeight / 2,
+            0xFFFFFFFF
+        );
+
+        graphics.pose().popPose();
     }
 }
