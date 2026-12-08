@@ -6,54 +6,70 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.resources.Identifier;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
 
-import java.util.*;
-import java.util.regex.*;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Random;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class DodgePay implements ClientModInitializer {
 
+    // Exact DodgeSMP message:
+    // YOU RECEIVED 1,000 FROM DAVIDEO45.
     private static final Pattern PAY_PATTERN = Pattern.compile(
-        "^\\s*YOU RECEIVED\\s+\\$?(?<amount>[\\d,]+(?:\\.\\d+)?\\s*[KMB]?)\\s+FROM\\s+(?<name>[A-Za-z0-9_]{3,16})\\.?\\s*$",
+        "^\\s*YOU RECEIVED\\s+\\$?([\\d,]+(?:\\.\\d+)?\\s*[KMB]?)\\s+FROM\\s+([A-Za-z0-9_]{3,16})\\.?\\s*$",
         Pattern.CASE_INSENSITIVE
     );
 
-    private static final List<ActivePay> active = new ArrayList<>();
+    private static final List<Donation> donations = new ArrayList<>();
 
-    private static final class ActivePay {
+    private static class Donation {
         String name;
         String amount;
         int tier;
-        long start;
+        long startTime;
+        long id;
 
-        ActivePay(String name, String amount, int tier) {
+        Donation(String name, String amount, int tier, long id) {
             this.name = name;
             this.amount = amount;
             this.tier = tier;
-            this.start = System.currentTimeMillis();
+            this.id = id;
+            this.startTime = System.currentTimeMillis();
         }
     }
+
+    private long nextId = 0;
 
     @Override
     public void onInitializeClient() {
 
-        // Detect normal chat AND actionbar/system messages.
+        // IMPORTANT: GAME receives system messages AND actionbar messages.
+        // Do not ignore overlay=true.
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
-            handle(message.getString().trim());
+            handleMessage(message.getString());
         });
 
-        // Test command: /dptest 100k
+        // Test commands: /dptest 10k, /dptest 100k, etc.
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
             dispatcher.register(
                 ClientCommandManager.literal("dptest")
                     .then(ClientCommandManager.argument(
                         "amount", StringArgumentType.word()
                     ).executes(context -> {
-                        addPay(
+                        addDonation(
                             "TestPlayer",
                             StringArgumentType.getString(context, "amount")
                         );
@@ -68,161 +84,222 @@ public class DodgePay implements ClientModInitializer {
         );
     }
 
-    private void handle(String message) {
-        Matcher matcher = PAY_PATTERN.matcher(message);
+    private void handleMessage(String message) {
+        Matcher matcher = PAY_PATTERN.matcher(message.trim());
 
         if (matcher.matches()) {
-            addPay(
-                matcher.group("name"),
-                matcher.group("amount")
-            );
+            String amount = matcher.group(1);
+            String username = matcher.group(2);
+
+            addDonation(username, amount);
         }
     }
 
-    private void addPay(String name, String rawAmount) {
+    private void addDonation(String username, String rawAmount) {
 
         String amount = rawAmount.toUpperCase()
             .replace(",", "")
             .replace(" ", "");
 
-        double multiplier = 1;
+        BigDecimal multiplier = BigDecimal.ONE;
 
         if (amount.endsWith("K")) {
-            multiplier = 1_000;
+            multiplier = BigDecimal.valueOf(1_000);
             amount = amount.substring(0, amount.length() - 1);
         } else if (amount.endsWith("M")) {
-            multiplier = 1_000_000;
+            multiplier = BigDecimal.valueOf(1_000_000);
             amount = amount.substring(0, amount.length() - 1);
         } else if (amount.endsWith("B")) {
-            multiplier = 1_000_000_000;
+            multiplier = BigDecimal.valueOf(1_000_000_000L);
             amount = amount.substring(0, amount.length() - 1);
         }
 
-        double value;
+        BigDecimal value;
 
         try {
-            value = Double.parseDouble(amount) * multiplier;
+            value = new BigDecimal(amount).multiply(multiplier);
         } catch (NumberFormatException exception) {
             return;
         }
 
-        if (value < 10_000) return;
+        if (value.compareTo(BigDecimal.valueOf(10_000)) < 0) {
+            return;
+        }
 
-        int tier =
-            value >= 100_000_000 ? 5 :
-            value >= 10_000_000 ? 4 :
-            value >= 1_000_000 ? 3 :
-            value >= 100_000 ? 2 : 1;
+        int tier;
 
-        // Every donation gets its OWN animation.
-        active.add(new ActivePay(name, rawAmount, tier));
+        if (value.compareTo(BigDecimal.valueOf(100_000_000)) >= 0) {
+            tier = 5;
+        } else if (value.compareTo(BigDecimal.valueOf(10_000_000)) >= 0) {
+            tier = 4;
+        } else if (value.compareTo(BigDecimal.valueOf(1_000_000)) >= 0) {
+            tier = 3;
+        } else if (value.compareTo(BigDecimal.valueOf(100_000)) >= 0) {
+            tier = 2;
+        } else {
+            tier = 1;
+        }
+
+        // Every donation gets its own animation. No queue!
+        donations.add(new Donation(username, rawAmount, tier, nextId++));
+
+        playDonationSound(tier);
+    }
+
+    private void playSound(SoundEvent event, float pitch) {
+        Minecraft.getInstance().getSoundManager().play(
+            SimpleSoundInstance.forUI(event, 1.0F, pitch)
+        );
+    }
+
+    private void playDonationSound(int tier) {
+
+        playSound(SoundEvents.PLAYER_LEVELUP, 1.0F);
+
+        if (tier >= 2) {
+            playSound(SoundEvents.GENERIC_EXPLODE.value(), 1.0F);
+        }
+
+        if (tier >= 3) {
+            playSound(SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, 1.1F);
+        }
+
+        if (tier >= 4) {
+            playSound(SoundEvents.LIGHTNING_BOLT_THUNDER, 0.9F);
+        }
+
+        if (tier >= 5) {
+            playSound(SoundEvents.ENDER_DRAGON_GROWL, 1.0F);
+        }
     }
 
     private void render(GuiGraphics g) {
 
         long now = System.currentTimeMillis();
 
-        // Remove expired animations without blocking other donations.
-        active.removeIf(pay ->
-            now - pay.start > (pay.tier == 1 ? 6000 : 10000)
-        );
+        Iterator<Donation> iterator = donations.iterator();
 
-        int w = g.guiWidth();
-        int h = g.guiHeight();
+        while (iterator.hasNext()) {
+            Donation donation = iterator.next();
+            float duration = donation.tier == 1 ? 7.0F : 10.0F;
 
-        int bigIndex = 0;
+            if ((now - donation.startTime) / 1000.0F > duration) {
+                iterator.remove();
+            }
+        }
+
+        int width = g.guiWidth();
+        int height = g.guiHeight();
+
         int smallIndex = 0;
+        int bigIndex = 0;
 
-        for (ActivePay pay : active) {
+        for (Donation donation : donations) {
 
-            float time = (now - pay.start) / 1000f;
+            float time = (now - donation.startTime) / 1000.0F;
 
-            if (pay.tier == 1) {
-                renderSmall(g, pay, time, w, smallIndex++);
+            if (donation.tier == 1) {
+                renderNotification(g, donation, time, width, smallIndex++);
             } else {
-                renderBig(g, pay, time, w, h, bigIndex++);
+                renderBigAnimation(
+                    g, donation, time, width, height, bigIndex++
+                );
             }
         }
     }
 
-    // 10K: small sliding notification.
-    private void renderSmall(
-        GuiGraphics g, ActivePay pay,
-        float time, int w, int index
+    // 10K: animated notification.
+    private void renderNotification(
+        GuiGraphics g, Donation d, float time, int width, int index
     ) {
+
         var font = Minecraft.getInstance().font;
 
-        String line = pay.name + "  +" + pay.amount;
+        String line = d.name + "  +$" + d.amount;
 
-        int width = font.width(line) + 24;
-        int x = w - width - 12;
+        int boxWidth = Math.min(font.width(line) + 25, width - 20);
+        int x = width - boxWidth - 10;
         int y = 12 + index * 29;
 
-        float alpha = Math.min(1f, Math.min(time * 4f, (6f - time) * 2f));
-        int background = ((int)(alpha * 220) << 24) | 0x00101010;
+        float slide = Math.min(1.0F, time * 5.0F);
 
-        g.fill(x, y, x + width, y + 23, background);
-        g.fill(x, y, x + 4, y + 23, 0xFF55FF55);
+        x += (int)((1.0F - slide) * boxWidth);
 
-        g.drawString(font, line, x + 10, y + 7, 0xFFFFFFFF);
+        int alpha = (int)(220 * Math.min(1.0F, Math.min(time * 4, (7 - time) * 2)));
+        alpha = Math.max(0, Math.min(220, alpha));
+
+        g.fill(x, y, x + boxWidth, y + 24, (alpha << 24) | 0x00101020);
+        g.fill(x, y, x + 4, y + 24, 0xFF55FF55);
+
+        g.drawString(font, line, x + 10, y + 8, 0xFFFFFFFF);
     }
 
-    private void renderBig(
-        GuiGraphics g, ActivePay pay,
-        float time, int w, int h, int index
+    private void renderBigAnimation(
+        GuiGraphics g, Donation d, float time,
+        int width, int height, int index
     ) {
 
-        int cardWidth = Math.min(390, w - 24);
-        int x = (w - cardWidth) / 2;
+        int cardWidth = Math.min(420, width - 20);
+        int cardHeight = 112;
 
-        int y = h / 2 - 62 + index * 105;
-        y = Math.min(y, h - 105);
+        // Separate position for every simultaneous big donation.
+        int column = index % 2;
+        int row = index / 2;
 
-        g.fill(x, y, x + cardWidth, y + 94, 0xDD101020);
-        g.fill(x, y, x + cardWidth, y + 3, 0xFFFFD700);
+        int x = column == 0
+            ? width / 2 - cardWidth - 5
+            : width / 2 + 5;
 
-        String name = pay.name;
-        String amount = pay.amount;
+        if (index == 0) {
+            x = (width - cardWidth) / 2;
+        }
 
-        switch (pay.tier) {
+        int y = height / 2 - 60 + row * 120;
 
-            case 2 -> renderRoulette(
-                g, name, amount, time, x, y, cardWidth
-            );
+        if (index == 0) {
+            y = height / 2 - 60;
+        }
 
-            case 3 -> renderRocket(
-                g, name, amount, time, x, y, cardWidth
-            );
+        y = Math.max(5, Math.min(y, height - cardHeight - 5));
 
-            case 4 -> renderMoon(
-                g, name, amount, time, x, y, cardWidth
-            );
+        int borderColor = switch (d.tier) {
+            case 2 -> 0xFFFFCC22;
+            case 3 -> 0xFF44CCFF;
+            case 4 -> 0xFFFF7722;
+            default -> rainbow(time);
+        };
 
-            case 5 -> renderGalaxy(
-                g, name, amount, time, x, y, cardWidth
-            );
+        g.fill(x, y, x + cardWidth, y + cardHeight, 0xE0101025);
+        g.fill(x, y, x + cardWidth, y + 3, borderColor);
+        g.fill(x, y + cardHeight - 3, x + cardWidth, y + cardHeight, borderColor);
+
+        switch (d.tier) {
+            case 2 -> renderRoulette(g, d, time, x, y, cardWidth);
+            case 3 -> renderSpaceship(g, d, time, x, y, cardWidth);
+            case 4 -> renderMoonLanding(g, d, time, x, y, cardWidth);
+            case 5 -> renderGalaxy(g, d, time, x, y, cardWidth);
         }
     }
 
-    // 100K: JACKPOT ROULETTE.
+    // 100K: spinning roulette and jackpot.
     private void renderRoulette(
-        GuiGraphics g, String name, String amount,
-        float time, int x, int y, int width
+        GuiGraphics g, Donation d, float time,
+        int x, int y, int width
     ) {
 
-        drawCentered(g, "JACKPOT ROULETTE!", x + width / 2, y + 10, 0xFFFFD700);
-
         int cx = x + width / 2;
-        int cy = y + 52;
+        int cy = y + 54;
 
-        float spin = time < 5
-            ? time * 8f
-            : 40f + Math.min(time - 5, 2f) * 1.5f;
+        centered(g, "JACKPOT ROULETTE!", cx, y + 10, 0xFFFFDD33);
 
         int[] colors = {
-            0xFFFF3333, 0xFF33FF66, 0xFF3399FF,
-            0xFFFFDD00, 0xFFCC33FF, 0xFFFFFFFF
+            0xFFFF3333, 0xFF33DD66, 0xFF3388FF,
+            0xFFFFDD22, 0xFFCC44FF, 0xFFFFFFFF
         };
+
+        int spin = time < 5
+            ? (int)(time * 13)
+            : 65;
 
         for (int dy = -4; dy <= 4; dy++) {
             for (int dx = -4; dx <= 4; dx++) {
@@ -230,142 +307,159 @@ public class DodgePay implements ClientModInitializer {
                 if (dx * dx + dy * dy > 16) continue;
 
                 double angle = Math.atan2(dy, dx);
-                int sector = Math.floorMod(
-                    (int)((angle + Math.PI) * 6 / (Math.PI * 2) + spin),
-                    colors.length
+                int section = Math.floorMod(
+                    (int)((angle + Math.PI) * 6 / (Math.PI * 2)) + spin,
+                    6
                 );
 
                 g.fill(
                     cx + dx * 5, cy + dy * 5,
                     cx + dx * 5 + 5, cy + dy * 5 + 5,
-                    colors[sector]
+                    colors[section]
                 );
             }
         }
 
         g.fill(cx - 3, cy - 3, cx + 4, cy + 4, 0xFFFFFFFF);
 
-        drawCentered(
-            g,
-            time > 5 ? "★ JACKPOT! ★" : "SPINNING...",
-            cx, y + 78,
-            time > 5 ? 0xFFFFD700 : 0xFFFFFFFF
+        String result = time > 5
+            ? "★ JACKPOT! ★"
+            : "SPINNING...";
+
+        centered(
+            g, result, cx, y + 91,
+            time > 5 ? 0xFFFFDD22 : 0xFFFFFFFF
         );
 
-        drawCentered(
-            g, name + " donated " + amount,
-            cx, y + 90, 0xFFFFFFFF
+        centered(
+            g, d.name + " won with $" + d.amount,
+            cx, y + 102, 0xFFFFFFFF
         );
     }
 
-    // 1M: spaceship flying toward the moon.
-    private void renderRocket(
-        GuiGraphics g, String name, String amount,
-        float time, int x, int y, int width
+    // 1M: spaceship takes off and flies through space.
+    private void renderSpaceship(
+        GuiGraphics g, Donation d, float time,
+        int x, int y, int width
     ) {
 
-        drawCentered(g, "SPACE JOURNEY!", x + width / 2, y + 10, 0xFF55DDFF);
-
-        int progress = (int)Math.min(1f, time / 8f * 0.8f);
-        int rocketX = x + 35 + (int)(progress * (width - 100));
-        int rocketY = y + 47 - (int)(Math.sin(time * 3) * 5);
+        centered(g, "SPACE JOURNEY!", x + width / 2, y + 10, 0xFF55DDFF);
 
         drawStars(g, x, y, width, time);
 
-        // Rocket body.
-        g.fill(rocketX, rocketY, rocketX + 27, rocketY + 13, 0xFFFFFFFF);
-        g.fill(rocketX + 7, rocketY - 5, rocketX + 20, rocketY + 18, 0xFFDDDDDD);
-        g.fill(rocketX + 10, rocketY - 2, rocketX + 17, rocketY + 5, 0xFF33CCFF);
+        int travel = (int)(Math.min(1.0F, time / 8.0F) * (width - 100));
 
-        // Wings.
-        g.fill(rocketX, rocketY + 8, rocketX + 6, rocketY + 19, 0xFFFF4444);
-        g.fill(rocketX + 21, rocketY + 8, rocketX + 27, rocketY + 19, 0xFFFF4444);
+        int rx = x + 35 + travel;
+        int ry = y + 49 + (int)(Math.sin(time * 4) * 5);
 
-        // Flames.
-        int flame = time % 0.3f < 0.15f ? 0xFFFFDD00 : 0xFFFF5500;
-        g.fill(rocketX + 9, rocketY + 18, rocketX + 18, rocketY + 26, flame);
+        // Rocket body and window.
+        g.fill(rx, ry, rx + 30, ry + 12, 0xFFEEEEEE);
+        g.fill(rx + 9, ry - 6, rx + 21, ry + 18, 0xFFFFFFFF);
+        g.fill(rx + 12, ry - 2, rx + 18, ry + 5, 0xFF33CCFF);
 
-        drawCentered(g, name + " donated " + amount,
-            x + width / 2, y + 78, 0xFFFFFFFF);
+        // Rocket wings.
+        g.fill(rx, ry + 8, rx + 7, ry + 20, 0xFFFF4444);
+        g.fill(rx + 23, ry + 8, rx + 30, ry + 20, 0xFFFF4444);
+
+        // Animated flame.
+        int flame = time % 0.25F < 0.12F
+            ? 0xFFFFFF00
+            : 0xFFFF5500;
+
+        g.fill(rx + 11, ry + 18, rx + 20, ry + 27, flame);
+
+        centered(
+            g, d.name + " sent $" + d.amount,
+            x + width / 2, y + 91, 0xFFFFFFFF
+        );
     }
 
-    // 10M: moon landing.
-    private void renderMoon(
-        GuiGraphics g, String name, String amount,
-        float time, int x, int y, int width
+    // 10M: rocket lands on the moon.
+    private void renderMoonLanding(
+        GuiGraphics g, Donation d, float time,
+        int x, int y, int width
     ) {
 
-        drawCentered(g, "MOON LANDING!", x + width / 2, y + 10, 0xFFFFDD55);
+        centered(g, "MOON LANDING!", x + width / 2, y + 10, 0xFFFFDD55);
 
         drawStars(g, x, y, width, time);
 
-        int moonX = x + width / 2 + 55;
-        int moonY = y + 48;
+        int moonX = x + width - 75;
+        int moonY = y + 57;
 
-        g.fill(moonX - 18, moonY - 13, moonX + 18, moonY + 13, 0xFFBBBBBB);
-        g.fill(moonX - 12, moonY - 18, moonX + 12, moonY - 13, 0xFFEEEEEE);
-        g.fill(moonX - 10, moonY + 13, moonX + 10, moonY + 18, 0xFF888888);
+        // Moon.
+        g.fill(moonX - 20, moonY - 15, moonX + 20, moonY + 15, 0xFFBBBBBB);
+        g.fill(moonX - 13, moonY - 20, moonX + 13, moonY - 15, 0xFFEEEEEE);
+        g.fill(moonX - 11, moonY + 15, moonX + 11, moonY + 20, 0xFF888888);
 
-        int rocketX = x + 25 + (int)(Math.min(1f, time / 6f) * (width / 2 - 5));
-        int rocketY = y + 30 + (int)(Math.min(1f, time / 6f) * 23);
+        int progress = (int)(Math.min(1.0F, time / 6.0F) * 55);
 
-        g.fill(rocketX, rocketY, rocketX + 22, rocketY + 11, 0xFFFFFFFF);
-        g.fill(rocketX + 7, rocketY - 5, rocketX + 16, rocketY + 16, 0xFFDDDDDD);
-        g.fill(rocketX + 9, rocketY + 16, rocketX + 14, rocketY + 22,
-            time % 0.3f < 0.15f ? 0xFFFFFF00 : 0xFFFF5500);
+        int rx = x + 30 + progress;
+        int ry = y + 29 + progress / 2;
 
-        drawCentered(g, name + " reached the MOON! " + amount,
-            x + width / 2, y + 78, 0xFFFFFFFF);
+        // Landing rocket.
+        g.fill(rx, ry, rx + 22, ry + 12, 0xFFFFFFFF);
+        g.fill(rx + 7, ry - 6, rx + 16, ry + 18, 0xFFDDDDDD);
+        g.fill(rx + 9, ry - 2, rx + 14, ry + 5, 0xFF33CCFF);
+
+        int flame = time % 0.25F < 0.12F
+            ? 0xFFFFFF00
+            : 0xFFFF5500;
+
+        if (time < 7) {
+            g.fill(rx + 9, ry + 18, rx + 15, ry + 26, flame);
+        }
+
+        centered(
+            g, d.name + " reached the MOON! $" + d.amount,
+            x + width / 2, y + 96, 0xFFFFFFFF
+        );
     }
 
-    // 100M: GALAXY GODLIKE.
+    // 100M: galaxy, stars and rainbow effects.
     private void renderGalaxy(
-        GuiGraphics g, String name, String amount,
-        float time, int x, int y, int width
+        GuiGraphics g, Donation d, float time,
+        int x, int y, int width
     ) {
-
-        int rainbow = rainbow(time * 0.6f);
-
-        drawCentered(
-            g, "★ GALAXY GODLIKE ★",
-            x + width / 2, y + 10, rainbow
-        );
-
-        drawStars(g, x, y, width, time);
 
         int cx = x + width / 2;
-        int cy = y + 52;
+        int cy = y + 57;
 
-        for (int i = 0; i < 12; i++) {
-            double angle = time * 2 + i * Math.PI / 6;
-            int radius = 15 + (i % 3) * 5;
+        centered(g, "★ GALAXY GODLIKE ★", cx, y + 10, rainbow(time));
+
+        drawStars(g, x, y, width, time);
+
+        for (int i = 0; i < 18; i++) {
+
+            double angle = time * 2.0 + i * Math.PI / 9;
+            int radius = 15 + (i % 3) * 7;
 
             int px = cx + (int)(Math.cos(angle) * radius);
             int py = cy + (int)(Math.sin(angle) * radius);
 
-            int color = rainbow(time + i * 0.08f);
+            int color = rainbow(time + i * 0.06F);
 
             g.fill(px - 3, py - 3, px + 4, py + 4, color);
         }
 
         g.fill(cx - 5, cy - 5, cx + 6, cy + 6, 0xFFFFFFFF);
 
-        drawCentered(
-            g, name + " donated " + amount,
-            cx, y + 78, 0xFFFFFFFF
+        centered(
+            g, d.name + " donated $" + d.amount,
+            cx, y + 96, 0xFFFFFFFF
         );
     }
 
     private void drawStars(
-        GuiGraphics g, int x, int y,
-        int width, float time
+        GuiGraphics g, int x, int y, int width, float time
     ) {
 
-        Random random = new Random(1234);
+        Random random = new Random(12345);
 
-        for (int i = 0; i < 25; i++) {
-            int sx = x + random.nextInt(width);
-            int sy = y + 25 + random.nextInt(45);
+        for (int i = 0; i < 35; i++) {
+
+            int sx = x + random.nextInt(Math.max(1, width));
+            int sy = y + 25 + random.nextInt(65);
 
             if ((int)(time * 5 + i) % 2 == 0) {
                 g.fill(sx, sy, sx + 2, sy + 2, 0xFFFFFFFF);
@@ -373,23 +467,25 @@ public class DodgePay implements ClientModInitializer {
         }
     }
 
-    private void drawCentered(
+    private void centered(
         GuiGraphics g, String text,
         int centerX, int y, int color
     ) {
 
         var font = Minecraft.getInstance().font;
-        g.drawString(
-            font,
-            text,
-            centerX - font.width(text) / 2,
-            y,
-            color
-        );
+
+        int textX = centerX - font.width(text) / 2;
+
+        g.drawString(font, text, textX, y, color);
     }
 
-    private static int rainbow(float hue) {
+    private static int rainbow(float value) {
+
+        float hue = value % 1.0F;
+
+        if (hue < 0) hue += 1.0F;
+
         return 0xFF000000 |
-            java.awt.Color.HSBtoRGB(hue % 1f, 0.85f, 1f);
+            java.awt.Color.HSBtoRGB(hue, 0.85F, 1.0F);
     }
 }
